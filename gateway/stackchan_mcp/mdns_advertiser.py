@@ -85,6 +85,13 @@ def _is_usable_ipv4(address: str) -> bool:
     )
 
 
+def _is_link_local(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address).is_link_local
+    except ValueError:
+        return False
+
+
 def _is_network_or_broadcast_address(address: str, prefix: int | None) -> bool:
     """Return ``True`` when ``address`` is the subnet network or broadcast address.
 
@@ -147,6 +154,13 @@ def _select_advertised_addresses(
         and any(fnmatchcase(interface.lower(), pattern) for pattern in _NON_LAN_INTERFACE_PATTERNS)
     }
     retained = [address for address in usable if address not in excluded] or usable
+    # Link-local (169.254.0.0/16) addresses are what Windows assigns to
+    # disconnected or virtual adapters (Hyper-V, VPN, Bluetooth PAN). The
+    # device cannot reach them, and DNS A-record order is not guaranteed, so
+    # advertising them makes the firmware burn time and memory on dead
+    # candidates. Keep them only when nothing else is left.
+    routable = [address for address in retained if not _is_link_local(address)]
+    retained = routable or retained
     retained.sort(
         key=lambda address: (
             address != preferred_address,
