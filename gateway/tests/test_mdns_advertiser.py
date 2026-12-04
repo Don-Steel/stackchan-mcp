@@ -139,6 +139,27 @@ def test_unknown_or_lan_interface_is_retained(interface: str | None) -> None:
     ) == ["10.0.0.2", "192.168.1.10"]
 
 
+def test_windows_link_local_adapters_are_dropped() -> None:
+    # Typical Windows host: Wi-Fi LAN, an ICS adapter, and several
+    # disconnected/virtual adapters holding APIPA (169.254/16) addresses.
+    candidates = [
+        ("169.254.216.65", 16, "Local Area Connection* 1"),
+        ("169.254.221.23", 16, "vEthernet (Default Switch)"),
+        ("192.168.1.179", 24, "WiFi"),
+        ("192.168.137.1", 24, "Ethernet"),
+        ("169.254.104.86", 16, "Bluetooth Network Connection"),
+    ]
+    assert mdns._select_advertised_addresses(
+        candidates, preferred_address="192.168.1.179"
+    ) == ["192.168.1.179", "192.168.137.1"]
+
+
+def test_link_local_only_host_keeps_link_local() -> None:
+    assert mdns._select_advertised_addresses(
+        [("169.254.10.20", 16, "eth0")]
+    ) == ["169.254.10.20"]
+
+
 def test_unusable_default_route_retains_lan_fallback() -> None:
     assert mdns._select_advertised_addresses(
         [("192.168.1.0", 24, None), ("192.168.1.10", 24, None)],
