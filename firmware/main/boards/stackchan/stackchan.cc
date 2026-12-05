@@ -4983,6 +4983,34 @@ private:
         SetAvatarExpressionIfActive("surprised");
         ScheduleIdleRevert(TAP_REACTION_HOLD_MS);
         Application::GetInstance().SendStackChanEvent("touch", "tap", duration_ms);
+        ToggleListeningFromHead(true);
+    }
+
+    // local: a hand resting on the head (HOLD) starts listening at once, like
+    // a screen tap. Reported to the gateway as a tap so it shows in its log.
+    void HandleHold(uint8_t start_zones, uint32_t duration_ms) {
+        LogTouchEvent("HOLD", start_zones, duration_ms);
+        last_event_ = TouchEvent::TAP;
+        last_event_us_ = esp_timer_get_time();
+        HandleScreenActivity();
+        Application::GetInstance().SendStackChanEvent("touch", "tap", duration_ms);
+        ToggleListeningFromHead(false);
+    }
+
+    // local: head touch = push-to-talk. Idle/speaking -> listen; a tap while
+    // listening stops (a hold while listening is ignored).
+    void ToggleListeningFromHead(bool may_stop) {
+        auto& app = Application::GetInstance();
+        auto state = app.GetDeviceState();
+        if (state == kDeviceStateListening) {
+            if (may_stop) {
+                ESP_LOGI(TAG, "head touch: stop listening");
+                app.StopListening();
+            }
+        } else if (state == kDeviceStateIdle || state == kDeviceStateSpeaking) {
+            ESP_LOGI(TAG, "head touch: start listening");
+            app.StartListening();
+        }
     }
 
     // Fired the moment the finger is seen moving across zones, so the face
@@ -5073,6 +5101,8 @@ private:
         }
         if (o.event == stackchan::touch::TouchGestureEvent::TAP) {
             HandleTap(o.start_zones, o.duration_ms);
+        } else if (o.event == stackchan::touch::TouchGestureEvent::HOLD) {
+            HandleHold(o.start_zones, o.duration_ms);
         } else if (o.event == stackchan::touch::TouchGestureEvent::STROKE) {
             HandleStroke(o.start_zones, o.duration_ms);
         }

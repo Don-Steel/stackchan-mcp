@@ -76,6 +76,9 @@ bool AfeWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) {
     afe_config->afe_perferred_core = 1;
     afe_config->afe_perferred_priority = 1;
     afe_config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
+    // local: "Aggressive" wakenet mode wakes more readily (default is Normal).
+    ESP_LOGI(TAG, "wakenet mode %d -> %d (aggressive)", (int)afe_config->wakenet_mode, (int)DET_MODE_95);
+    afe_config->wakenet_mode = DET_MODE_95;
     
     afe_iface_ = esp_afe_handle_from_config(afe_config);
     afe_data_ = afe_iface_->create_from_config(afe_config);
@@ -116,6 +119,26 @@ void AfeWakeWord::Feed(const std::vector<int16_t>& data) {
     // Check running state inside lock to avoid TOCTOU race with Stop()
     if (!(xEventGroupGetBits(event_group_) & DETECTION_RUNNING_EVENT)) {
         return;
+    }
+    // local diagnostics: mic channel(s) only (reference channel is last)
+    {
+        const int channels = codec_->input_channels();
+        const int mics = channels - (codec_->input_reference() ? 1 : 0);
+        for (size_t i = 0; i < data.size(); i++) {
+            if ((int)(i % channels) >= mics) continue;
+            int v = data[i] < 0 ? -data[i] : data[i];
+            if (v > mic_peak_) mic_peak_ = v;
+            if (v >= 32000) mic_clipped_++;
+        }
+        mic_samples_ += data.size() / channels;
+        if (mic_samples_ >= 32000) {  // ~2 s at 16 kHz
+            if (mic_peak_ >= 1500) {
+                ESP_LOGI(TAG, "wake: mic peak %d clipped %d (2 s)", mic_peak_, mic_clipped_);
+            }
+            mic_peak_ = 0;
+            mic_clipped_ = 0;
+            mic_samples_ = 0;
+        }
     }
     input_buffer_.insert(input_buffer_.end(), data.begin(), data.end());
     size_t chunk_size = afe_iface_->get_feed_chunksize(afe_data_) * codec_->input_channels();

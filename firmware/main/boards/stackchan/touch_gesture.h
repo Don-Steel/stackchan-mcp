@@ -62,6 +62,7 @@ struct TouchGestureConfig {
     uint32_t move_release_confirm_ticks = 2;  // start zone must stay off (100 ms)
     uint32_t tap_min_ms = 100;              // two ticks; a one-tick spike is never a tap
     uint32_t tap_max_ms = 500;
+    uint32_t hold_ms = 700;                 // stationary press this long at H = HOLD (fired while held)
     uint8_t event_min_level = 3;            // a TAP or STROKE must reach this level (H) on some channel
     uint8_t all_zone_start_min_high = 2;    // a TAP that starts on all 3 zones needs this many at H then
     uint32_t settle_ms = 1000;              // tap-proof window after a power/backlight switch
@@ -75,10 +76,11 @@ enum class TouchGestureEvent : uint8_t {
     NONE = 0,
     TAP,
     STROKE,
+    HOLD,   // a hand resting still on the head for hold_ms; fired while still pressed
 };
 
 struct TouchGestureOutput {
-    TouchGestureEvent event = TouchGestureEvent::NONE;  // emitted on release
+    TouchGestureEvent event = TouchGestureEvent::NONE;  // TAP/STROKE on release, HOLD while pressed
     uint32_t duration_ms = 0;       // TAP: hold length. STROKE: press length.
     bool moved_now = false;         // finger movement just confirmed (STROKE in progress)
     bool ended_without_event = false;  // a press ended and was not a TAP/STROKE
@@ -225,6 +227,7 @@ public:
             seen_new_ = 0;
             vacated_ = 0;
             moved_ = false;
+            hold_fired_ = false;
             zero_ticks_ = 0;
             cen_valid_ = false;
             TrackCentroid(active, levels);
@@ -270,6 +273,19 @@ public:
             out.moved_now = true;
         }
 
+        // Hold: a still hand on the head, strong enough (H) and not a
+        // settle blip or an all-zone weak burst. Reported once per press,
+        // while it is still pressed, so the reaction comes straight away.
+        if (!hold_fired_ && !moved_ && !press_dirty_ && !press_in_settle_ && active != 0 &&
+            now_ms - press_start_ms_ >= cfg_.hold_ms &&
+            peak_level_ >= cfg_.event_min_level && !press_all_zones_weak_) {
+            hold_fired_ = true;
+            out.event = TouchGestureEvent::HOLD;
+            out.duration_ms = now_ms - press_start_ms_;
+            out.start_zones = start_zones_;
+            return out;
+        }
+
         if (zero_ticks_ < cfg_.release_confirm_ticks) {
             return out;
         }
@@ -298,7 +314,7 @@ public:
         out.peak_level = peak_level_;
         // moved_now never fires without a matching STROKE unless the press was
         // dirty, and dirty presses suppress movement.
-        if (out.event == TouchGestureEvent::NONE) {
+        if (out.event == TouchGestureEvent::NONE && !hold_fired_) {
             out.ended_without_event = true;
             out.duration_ms = duration;
         }
@@ -350,6 +366,7 @@ private:
     bool pressed_ = false;
     bool press_dirty_ = false;
     bool moved_ = false;
+    bool hold_fired_ = false;
     uint32_t press_start_ms_ = 0;
     uint32_t last_active_ms_ = 0;
     uint32_t zero_ticks_ = 0;

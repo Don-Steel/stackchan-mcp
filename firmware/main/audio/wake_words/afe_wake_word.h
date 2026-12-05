@@ -46,6 +46,10 @@ private:
     std::string last_detected_wake_word_;
     std::vector<int16_t> input_buffer_;
     std::mutex input_buffer_mutex_;
+    // local diagnostics: loudest mic sample per ~2 s window (logged when loud)
+    int mic_peak_ = 0;
+    int mic_clipped_ = 0;
+    size_t mic_samples_ = 0;
 
     TaskHandle_t wake_word_encode_task_ = nullptr;
     StaticTask_t* wake_word_encode_task_buffer_ = nullptr;
